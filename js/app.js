@@ -15,6 +15,9 @@
   KQ.questions.sort((a, b) => (SUBJ[a.subject] ? SUBJ[a.subject].order : 99) - (SUBJ[b.subject] ? SUBJ[b.subject].order : 99) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const QMAP = {};
   KQ.questions.forEach((q) => (QMAP[q.id] = q));
+  Object.keys(KQ.kakomonFigures || {}).forEach((id) => {
+    if (QMAP[id]) QMAP[id].figureImg = KQ.kakomonFigures[id];
+  });
   const EXP_CACHE = {};
   function expOf(q) {
     if (!EXP_CACHE[q.id]) EXP_CACHE[q.id] = { ja: C.parseExplanation(q.exp), vi: C.parseExplanation(q.exp_vi) };
@@ -22,6 +25,8 @@
   }
   const EXAM_MINUTES = 220;
   const OFFICIAL = Array.isArray(KQ.officialExams) ? KQ.officialExams.slice().sort((a, b) => b.kai - a.kai) : [];
+  const KAKOMON_N = KQ.questions.filter((q) => q.official).length;
+  const KAKOMON_KAI = [...new Set(KQ.questions.filter((q) => q.official).map((q) => q.official.kai))].sort();
   function officialExam(kai) {
     return OFFICIAL.find((e) => String(e.kai) === String(kai)) || null;
   }
@@ -275,13 +280,22 @@
     const exp = o.reveal ? expOf(q) : null;
     const struck = o.struck || [];
     let h = '';
+    if (q.official) {
+      const ex = officialExam(q.official.kai);
+      const pdf = ex && ex.urls && ex.urls.subjectPdfs && ex.urls.subjectPdfs[q.subject];
+      h += `<div class="row small" style="margin-bottom:8px"><span class="badge warn">過去問 第${esc(q.official.kai)}回 問${esc(q.official.no)}</span>${pdf ? `<a href="${esc(pdf)}" target="_blank" rel="noopener">Xem PDF gốc ↗</a>` : ''}</div>`;
+      if (q.figure && !q.figureImg) h += `<div class="notice">Câu này có hình/bảng${q.figureNote ? ` (${esc(q.figureNote)})` : ''} — hãy xem hình trong <a href="${esc(pdf || (ex && ex.urls && ex.urls.index) || '#')}" target="_blank" rel="noopener">PDF đề chính thức ↗</a>.</div>`;
+      if (q.outdated) h += `<div class="notice">⚠ ${esc(q.outdated)}</div>`;
+    }
     const c = q.caseId && KQ.cases[q.caseId];
     if (c) {
-      h += `<div class="case-box"><div class="case-title">事例 · Tình huống${c.title ? ' — ' + esc(C.stripRuby(c.title)) : ''}</div><div>${ruby(c.text)}</div>${
+      h += `<div class="case-box"><div class="case-title">事例 · Tình huống${c.title ? ' — ' + esc(C.stripRuby(c.title)) : ''}</div>${c.intro ? `<div class="small muted" style="margin-bottom:4px">${ruby(c.intro)}</div>` : ''}<div>${ruby(c.text)}</div>${
         showVi ? `<div class="vi-text">${esc(c.text_vi)}</div>` : ''
       }</div>`;
     }
     h += `<div class="qtext">${ruby(q.q)}</div>`;
+    if (q.figureImg) h += `<figure class="qfig"><img src="${esc(q.figureImg)}" alt="${esc(q.figureNote || 'Hình trong đề')}" loading="lazy"><figcaption>Hình trong đề chính thức (trích từ PDF của 試験センター)</figcaption></figure>`;
+    if (q.qnote) h += `<div class="qnote small">${ruby(q.qnote)}${showVi && q.qnote_vi ? `<div class="muted" lang="vi">${esc(q.qnote_vi)}</div>` : ''}</div>`;
     if (showVi) h += `<div class="vi-text" lang="vi">${esc(q.q_vi)}</div>`;
     else if (st.translation === 'tap') h += `<button class="btn small vi-toggle" data-action="toggle-vi">Xem bản dịch tiếng Việt</button>`;
 
@@ -291,7 +305,7 @@
       if (struck.includes(i) && !o.reveal) cls.push('struck');
       if (o.reveal) {
         cls.push('done');
-        if (i === q.answer) cls.push('correct');
+        if (C.isCorrect(q, i)) cls.push('correct');
         else if (o.chosen === i) cls.push('wrong');
       } else if (o.chosen === i || o.pending === i) cls.push('selected');
       let why = '';
@@ -313,9 +327,13 @@
     h += '</ol>';
 
     if (o.reveal) {
-      const ansPos = o.order.indexOf(q.answer) + 1;
+      const ansPos = [q.answer]
+        .concat(q.acceptAlso || [])
+        .map((i) => o.order.indexOf(i) + 1)
+        .sort()
+        .join(' / ');
       if (o.mode !== 'review') {
-        const ok = o.chosen === q.answer;
+        const ok = C.isCorrect(q, o.chosen);
         h += ok
           ? `<div class="feedback good" role="status">✓ Chính xác! 正解</div>`
           : `<div class="feedback bad" role="status">✗ ${o.chosen == null ? 'Chưa trả lời' : 'Chưa đúng'} — Đáp án đúng là ${ansPos}</div>`;
@@ -323,7 +341,9 @@
       h += `<div class="explain"><h3>解説 · Giải thích</h3><p><b>Đáp án đúng: ${ansPos}</b></p>`;
       if (expLang !== 'vi' && exp.ja.general) h += `<div>${ruby(exp.ja.general)}</div>`;
       if (expLang !== 'ja' && exp.vi.general) h += `<div class="vi" lang="vi">${esc(exp.vi.general)}</div>`;
-      h += `<p class="small muted" style="margin-top:8px">Lời giải cho từng lựa chọn hiển thị ngay dưới mỗi đáp án.</p></div>`;
+      h += `<p class="small muted" style="margin-top:8px">Lời giải cho từng lựa chọn hiển thị ngay dưới mỗi đáp án.${
+        q.official ? ' Đề và đáp án: 社会福祉振興・試験センター. Lời giải, bản dịch và furigana do app tự biên soạn, không liên quan đến 試験センター.' : ''
+      }</p></div>`;
       if (q.vocab && q.vocab.length) {
         h += `<div class="explain"><h3>用語 · Từ vựng</h3><table class="vocab"><tbody>${q.vocab
           .map(
@@ -388,7 +408,7 @@
       rerender();
       return;
     }
-    const correct = i === q.answer;
+    const correct = C.isCorrect(q, i);
     s.answers[q.id] = { choice: i, correct };
     delete s.pending;
     C.recordAnswer(S.progress, q.id, correct, Date.now());
@@ -416,8 +436,25 @@
     if (!e || !e.duration) return null;
     return e.started + e.duration - Date.now();
   }
-  function startExam(scale, timed) {
-    const qs = C.buildMockExam(KQ.questions, KQ.subjects, { scale, seed: Date.now() });
+  function startExam(scale, timed, includeKakomon) {
+    const pool = includeKakomon === false ? KQ.questions.filter((q) => !q.official) : KQ.questions;
+    const qs = C.buildMockExam(pool, KQ.subjects, { scale, seed: Date.now() });
+    beginExam(qs, { scale, duration: timed ? Math.round((EXAM_MINUTES * 60000 * qs.length) / 125) : 0 });
+  }
+  function startOfficialInApp(kai, timed) {
+    const ex = officialExam(kai);
+    const qs = KQ.questions.filter((q) => q.official && String(q.official.kai) === String(kai)).sort((a, b) => a.official.no - b.official.no);
+    const fmt = KQ.officialExamFormat || {};
+    const minutes = (Number(fmt.minutesAm) || 105) + (Number(fmt.minutesPm) || 115);
+    beginExam(qs, {
+      scale: 1,
+      kai,
+      title: `Đề chính thức kỳ ${kai} (trong app)`,
+      passPoints: ex && ex.passMark ? ex.passMark.points : null,
+      duration: timed ? Math.round((minutes * 60000 * qs.length) / 125) : 0
+    });
+  }
+  function beginExam(qs, opt) {
     if (!qs.length) {
       toast('Ngân hàng câu hỏi trống.');
       return;
@@ -426,7 +463,10 @@
     qs.forEach((q) => (orders[q.id] = C.optionOrder(5, S.settings.shuffle)));
     S.exam = {
       id: 'm' + Date.now(),
-      scale,
+      scale: opt.scale,
+      kai: opt.kai || null,
+      title: opt.title || null,
+      passPoints: opt.passPoints != null ? opt.passPoints : null,
       qids: qs.map((q) => q.id),
       idx: 0,
       answers: {},
@@ -434,7 +474,7 @@
       struck: {},
       orders,
       started: Date.now(),
-      duration: timed ? Math.round((EXAM_MINUTES * 60000 * qs.length) / 125) : 0
+      duration: opt.duration || 0
     };
     ui.viOpen = false;
     ui.gridOpen = false;
@@ -445,14 +485,16 @@
     const e = S.exam;
     if (!e) return;
     const qs = e.qids.map((id) => QMAP[id]).filter(Boolean);
-    const g = C.gradeExam(qs, e.answers, KQ.subjects, KQ.groups, S.settings.passRate);
+    const g = C.gradeExam(qs, e.answers, KQ.subjects, KQ.groups, S.settings.passRate, e.passPoints);
     const now = Date.now();
-    qs.forEach((q) => C.recordAnswer(S.progress, q.id, e.answers[q.id] === q.answer, now));
+    qs.forEach((q) => C.recordAnswer(S.progress, q.id, C.isCorrect(q, e.answers[q.id]), now));
     bumpActivity(Object.keys(e.answers).length);
     S.history.push({
       id: e.id,
       type: 'mock',
-      title: e.scale === 1 ? 'Thi thử đầy đủ (125 câu)' : `Thi thử rút gọn (${qs.length} câu)`,
+      title: e.title || (e.scale === 1 ? 'Thi thử đầy đủ (125 câu)' : `Thi thử rút gọn (${qs.length} câu)`),
+      kai: e.kai || null,
+      passPoints: e.passPoints,
       date: now,
       scale: e.scale,
       total: g.total,
@@ -568,6 +610,12 @@
       ],
       'all'
     )}</fieldset>`;
+    if (KAKOMON_N)
+      h += `<fieldset><legend>Nguồn câu hỏi</legend>${radio(
+        'source',
+        [['all', 'Tất cả'], ['original', 'Tự soạn'], ['kakomon', `Đề cũ 過去問 (${KAKOMON_N})`]].concat(KAKOMON_KAI.map((k) => [`k${k}`, `Chỉ kỳ ${k}`])),
+        r.params.get('src') || 'all'
+      )}</fieldset>`;
     h += `<fieldset><legend>Số câu</legend>${radio(
       'count',
       [
@@ -597,7 +645,9 @@
     if (!f) return null;
     const subjects = [...f.querySelectorAll('input[name=subj]:checked')].map((x) => x.value);
     const val = (n) => (f.querySelector(`input[name=${n}]:checked`) || {}).value;
-    return { subjects, filter: val('filter'), count: Number(val('count')), order: val('order') };
+    const src = val('source') || 'all';
+    const kai = /^k\d+$/.test(src) ? src.slice(1) : null;
+    return { subjects, filter: val('filter'), count: Number(val('count')), order: val('order'), source: kai ? 'kakomon' : src, kai };
   }
   function updatePracticeAvail() {
     const o = readPracticeForm();
@@ -643,7 +693,7 @@
   function reviewItem(q, i, chosen, order, mode, flagged) {
     if (!q) return '';
     const answered = chosen !== undefined && chosen !== null;
-    const ok = answered && chosen === q.answer;
+    const ok = answered && C.isCorrect(q, chosen);
     return `<details class="qreview"><summary><span class="mark ${ok ? 'ok' : 'ng'}">${ok ? '○' : answered ? '×' : '−'}</span><span class="s"><span class="small muted">${i + 1}. ${esc(SUBJ[q.subject].name)}${flagged ? ' · ⚑' : ''}</span><br>${esc(C.stripRuby(q.q))}</span></summary><div class="inner">${renderQuestion(q, {
       order: order || [0, 1, 2, 3, 4],
       chosen: answered ? chosen : null,
@@ -681,6 +731,8 @@
       h += `<label class="check-item"><input type="radio" name="scale" value="${v}" ${i === 0 ? 'checked' : ''}><span><b>${t}</b><br><span class="small muted">${d}</span></span></label>`;
     });
     h += `</div></fieldset><label class="setting" style="border:none"><span><span class="t">Tính giờ</span><br><span class="d">Hết giờ sẽ tự động nộp bài</span></span><span class="switch"><input type="checkbox" name="timed" checked><span></span></span></label>`;
+    if (KAKOMON_N)
+      h += `<label class="setting" style="border:none"><span><span class="t">Trộn cả câu đề cũ (過去問)</span><br><span class="d">${KAKOMON_N} câu đề chính thức kỳ ${KAKOMON_KAI.join('・')} + ${KQ.questions.length - KAKOMON_N} câu tự soạn</span></span><span class="switch"><input type="checkbox" name="kakomon" checked><span></span></span></label>`;
     // bank sufficiency
     const plan = C.buildMockExam(KQ.questions, KQ.subjects, { scale: 1, seed: 1 }).plan || [];
     const short = plan.filter((p) => p.got < p.want);
@@ -758,12 +810,12 @@
     const m = S.history.find((x) => x.id === r.arg);
     if (!m) return `<div class="card empty"><p>Không tìm thấy kết quả.</p><a class="btn" href="#/mock">Trang thi thử</a></div>`;
     const qs = m.qids.map((id) => QMAP[id]).filter(Boolean);
-    const g = C.gradeExam(qs, m.answers, KQ.subjects, KQ.groups, S.settings.passRate);
+    const g = C.gradeExam(qs, m.answers, KQ.subjects, KQ.groups, S.settings.passRate, m.passPoints);
     let h = `<div class="card score-hero"><div class="muted">${esc(m.title || 'Thi thử')} · ${fmtDate(m.date)}</div><div class="big">${g.correct}<small> / ${g.total}</small></div><div style="margin:6px 0">${
       g.passed ? '<span class="badge good" style="font-size:1rem">ĐỖ 合格</span>' : '<span class="badge bad" style="font-size:1rem">CHƯA ĐỖ 不合格</span>'
-    }</div><div class="muted small">Điểm chuẩn mô phỏng: ${g.passLine} câu (${Math.round(S.settings.passRate * 100)}%) · Tỷ lệ đúng ${pct(g.rate)}${m.timeUsed ? ' · Thời gian ' + C.formatDuration(m.timeUsed) : ''}</div>`;
+    }</div><div class="muted small">${m.passPoints != null ? `Điểm chuẩn chính thức kỳ ${esc(m.kai)}: ${g.passLine} điểm` : `Điểm chuẩn mô phỏng: ${g.passLine} câu (${Math.round(S.settings.passRate * 100)}%)`} · Tỷ lệ đúng ${pct(g.rate)}${m.timeUsed ? ' · Thời gian ' + C.formatDuration(m.timeUsed) : ''}</div>`;
     if (g.zeroGroups.length) h += `<div class="notice" style="margin-top:12px;text-align:left">Có nhóm môn bị 0 điểm (không đạt điều kiện đỗ dù đủ tổng điểm): ${g.zeroGroups.map((x) => esc(x.name)).join('、')}</div>`;
-    const wrongIds = qs.filter((q) => m.answers[q.id] !== q.answer).map((q) => q.id);
+    const wrongIds = qs.filter((q) => !C.isCorrect(q, m.answers[q.id])).map((q) => q.id);
     h += `<div class="row" style="justify-content:center;margin-top:12px">${wrongIds.length ? `<button class="btn primary" data-action="practice-ids" data-ids="${wrongIds.join(',')}">Luyện lại ${wrongIds.length} câu sai</button>` : ''}<a class="btn" href="#/mock">Thi lại</a></div></div>`;
 
     h += `<div class="grid two"><div class="card table-wrap"><h2>Theo nhóm môn <span class="muted small">科目群</span></h2><table class="data"><thead><tr><th>Nhóm</th><th class="num">Đúng</th></tr></thead><tbody>${Object.values(g.byGroup)
@@ -790,7 +842,7 @@
       .join('')}</div>`;
     h += qs
       .map((q, i) => {
-        if (f === 'wrong' && m.answers[q.id] === q.answer) return '';
+        if (f === 'wrong' && C.isCorrect(q, m.answers[q.id])) return '';
         if (f === 'flag' && !flagged[q.id]) return '';
         return reviewItem(q, i, m.answers[q.id], m.orders && m.orders[q.id], 'practice', flagged[q.id]);
       })
@@ -856,7 +908,7 @@
   function listItem(q, extra) {
     const r = S.progress[q.id];
     const status = r && r.seen ? (r.lastCorrect ? '<span class="badge good">Đúng</span>' : '<span class="badge bad">Sai</span>') : '';
-    return `<a class="list-item" href="#/q/${encodeURIComponent(q.id)}"><span class="s"><span class="row small">${subjChip(q.subject)}${status}${extra ? `<span class="muted">${esc(extra)}</span>` : ''}${
+    return `<a class="list-item" href="#/q/${encodeURIComponent(q.id)}"><span class="s"><span class="row small">${subjChip(q.subject)}${q.official ? `<span class="badge warn">過去問 ${esc(q.official.kai)}-${esc(q.official.no)}</span>` : ''}${status}${extra ? `<span class="muted">${esc(extra)}</span>` : ''}${
       S.bookmarks[q.id] ? '<span class="muted">★</span>' : ''
     }</span><span style="display:block;margin-top:4px">${esc(C.stripRuby(q.q))}</span><span class="vi" lang="vi">${esc(q.q_vi)}</span>${
       S.notes[q.id] ? `<span class="small" style="display:block;margin-top:4px">📝 ${esc(S.notes[q.id].slice(0, 80))}</span>` : ''
@@ -1104,7 +1156,11 @@
           return am ? ` · Tính giờ: sáng ${am} + chiều ${pm} phút` : '';
         })()}</p>
         <div class="row">${pdfLinks(e)}${e.urls && e.urls.answers ? `<a class="btn" href="${esc(e.urls.answers)}" target="_blank" rel="noopener">Đáp án chính thức</a>` : ''}</div>
-        <hr class="sep"><div class="row"><button class="btn primary" data-action="start-sheet" data-kai="${esc(e.kai)}" data-timed="1">${icon('play')} Làm bài · tính giờ</button><button class="btn" data-action="start-sheet" data-kai="${esc(e.kai)}" data-timed="0">Không tính giờ</button></div>
+        <hr class="sep">${
+          KAKOMON_KAI.map(String).includes(String(e.kai))
+            ? `<p class="small" style="margin:0 0 8px"><b>Làm ngay trong app</b> (nguyên văn đề + furigana, bản dịch, lời giải):</p><div class="row" style="margin-bottom:10px"><button class="btn primary" data-action="start-official-app" data-kai="${esc(e.kai)}" data-timed="1">${icon('play')} Làm đề trong app · tính giờ</button><button class="btn" data-action="start-official-app" data-kai="${esc(e.kai)}" data-timed="0">Không tính giờ</button><a class="btn" href="#/practice?src=k${esc(e.kai)}">Luyện theo môn</a></div><p class="small muted" style="margin:0 0 8px">Hoặc làm trên giấy/PDF rồi tô <b>phiếu trả lời</b>:</p>`
+            : ''
+        }<div class="row"><button class="btn${KAKOMON_KAI.length ? '' : ' primary'}" data-action="start-sheet" data-kai="${esc(e.kai)}" data-timed="1">${icon('play')} Phiếu trả lời · tính giờ</button><button class="btn" data-action="start-sheet" data-kai="${esc(e.kai)}" data-timed="0">Không tính giờ</button></div>
         ${hist.length ? `<details class="small" style="margin-top:10px"><summary>Lịch sử (${hist.length})</summary>${hist.slice().reverse().map((x) => `<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--border)"><a href="#/oresult/${encodeURIComponent(x.id)}">${fmtDate(x.date)}</a><span>${x.correct}/${x.total} ${x.passed === true ? '<span class="badge good">Đỗ</span>' : x.passed === false ? '<span class="badge bad">Trượt</span>' : ''}</span></div>`).join('')}</details>` : ''}</div>`;
     });
     return h;
@@ -1225,7 +1281,7 @@
     } else if (cur.kind === 'single') {
       if (cur.holder.choice != null) return;
       cur.holder.choice = i;
-      C.recordAnswer(S.progress, cur.q.id, i === cur.q.answer, Date.now());
+      C.recordAnswer(S.progress, cur.q.id, C.isCorrect(cur.q, i), Date.now());
       bumpActivity(1);
       save();
       rerender();
@@ -1398,8 +1454,9 @@
       const f = document.getElementById('mock-form');
       const scale = Number((f.querySelector('input[name=scale]:checked') || {}).value || 1);
       const timed = f.querySelector('input[name=timed]').checked;
+      const kk = f.querySelector('input[name=kakomon]');
       if (S.exam && !(await confirmModal('Bài thi đang làm dở sẽ bị hủy. Bắt đầu bài mới?', 'Bắt đầu', true))) return;
-      startExam(scale, timed);
+      startExam(scale, timed, kk ? kk.checked : true);
     },
     'abandon-exam': async () => {
       if (await confirmModal('Hủy bài thi đang làm? Kết quả sẽ không được lưu.', 'Hủy bài thi', true)) {
@@ -1409,6 +1466,10 @@
       }
     },
     'submit-exam': () => confirmExamSubmit(),
+    'start-official-app': async (el) => {
+      if (S.exam && !(await confirmModal('Bài thi đang làm dở sẽ bị hủy. Bắt đầu bài mới?', 'Bắt đầu', true))) return;
+      startOfficialInApp(el.dataset.kai, el.dataset.timed === '1');
+    },
     'start-sheet': async (el) => {
       const e = officialExam(el.dataset.kai);
       if (!e) return;

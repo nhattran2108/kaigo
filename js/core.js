@@ -141,6 +141,14 @@
     return Math.round((target - startOfDay(now)) / DAY);
   }
 
+  // ---------- correctness ----------
+  /** true if `choice` (original option index) is accepted for q (answer + optional acceptAlso[] for official multi-answer items) */
+  function isCorrect(q, choice) {
+    if (choice == null || !q) return false;
+    if (choice === q.answer) return true;
+    return Array.isArray(q.acceptAlso) && q.acceptAlso.indexOf(choice) >= 0;
+  }
+
   // ---------- progress / SRS ----------
   /**
    * Record one answer. Mutates and returns the per-question record.
@@ -256,6 +264,10 @@
     var subj = opts.subjects && opts.subjects.length ? opts.subjects : null;
     var qs = questions.filter(function (q) {
       if (subj && subj.indexOf(q.subject) < 0) return false;
+      // source: 'original' = 自作問題 only, 'kakomon' = 公式過去問 only (optionally one 回 via opts.kai)
+      if (opts.source === 'original' && q.official) return false;
+      if (opts.source === 'kakomon' && !q.official) return false;
+      if (opts.kai && (!q.official || String(q.official.kai) !== String(opts.kai))) return false;
       var r = progress[q.id];
       switch (opts.filter) {
         case 'new':
@@ -331,7 +343,7 @@
    * answers: { qid: chosenOriginalIndex }
    * Returns { total, correct, passLine, passed, bySubject, byGroup, zeroGroups }
    */
-  function gradeExam(examQuestions, answers, subjects, groups, passRate) {
+  function gradeExam(examQuestions, answers, subjects, groups, passRate, passPoints) {
     passRate = passRate == null ? 0.6 : passRate;
     var subjById = {};
     subjects.forEach(function (s) {
@@ -344,7 +356,7 @@
     });
     var correct = 0;
     examQuestions.forEach(function (q) {
-      var ok = answers[q.id] === q.answer;
+      var ok = isCorrect(q, answers[q.id]);
       if (ok) correct++;
       var bs = bySubject[q.subject] || (bySubject[q.subject] = { total: 0, correct: 0 });
       bs.total++;
@@ -356,7 +368,7 @@
       }
     });
     var total = examQuestions.length;
-    var passLine = Math.ceil(total * passRate);
+    var passLine = passPoints != null ? passPoints : Math.ceil(total * passRate);
     var zeroGroups = Object.keys(byGroup)
       .map(function (k) {
         return byGroup[k];
@@ -524,6 +536,7 @@
     buildPractice: buildPractice,
     buildMockExam: buildMockExam,
     gradeExam: gradeExam,
+    isCorrect: isCorrect,
     officialSubjectOf: officialSubjectOf,
     officialIsCorrect: officialIsCorrect,
     gradeOfficial: gradeOfficial,

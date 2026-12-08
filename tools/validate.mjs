@@ -2,7 +2,7 @@
 // 問題データ検証スクリプト
 // Usage: node tools/validate.mjs            (all files)
 //        node tools/validate.mjs data/questions/kihon_1.js [...]
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
@@ -16,6 +16,8 @@ export function loadAll(files) {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(readFileSync(join(ROOT, 'data', 'subjects.js'), 'utf8'), ctx, { filename: 'subjects.js' });
+  const off = join(ROOT, 'data', 'official_exams.js');
+  if (existsSync(off)) vm.runInContext(readFileSync(off, 'utf8'), ctx, { filename: 'official_exams.js' });
   const perFile = {};
   for (const f of files) {
     const before = ctx.KQ.questions.length;
@@ -70,11 +72,16 @@ export function validate(KQ) {
     const where = q && q.id ? q.id : JSON.stringify(q).slice(0, 40);
     const err = (m) => errors.push(`${where}: ${m}`);
     const warn = (m) => warnings.push(`${where}: ${m}`);
-    if (!q.id || !/^[a-z]+-\d{3}$/.test(q.id)) err('bad id format');
+    if (!q.id || !/^([a-z]+|k\d{2})-\d{3}$/.test(q.id)) err('bad id format');
     if (ids.has(q.id)) err('duplicate id');
     ids.add(q.id);
     if (!subjectIds.has(q.subject)) err(`unknown subject ${q.subject}`);
-    else if (!q.id.startsWith(q.subject + '-')) err('id prefix does not match subject');
+    else if (q.official) {
+      const want = `k${q.official.kai}-${String(q.official.no).padStart(3, '0')}`;
+      if (q.id !== want) err(`official id must be ${want}`);
+    } else if (!q.id.startsWith(q.subject + '-')) err('id prefix does not match subject');
+    if (q.acceptAlso && (!Array.isArray(q.acceptAlso) || q.acceptAlso.some((x) => !Number.isInteger(x) || x < 0 || x > 4 || x === q.answer)))
+      err('acceptAlso must be other option indexes 0-4');
     if (![1, 2, 3].includes(q.level)) err('level must be 1|2|3');
     if (!Array.isArray(q.tags) || q.tags.length < 1 || q.tags.length > 4) err('tags must have 1-4 items');
     if (!Array.isArray(q.options) || q.options.length !== 5) err('options must have 5 items');
@@ -115,12 +122,73 @@ export function validate(KQ) {
     stems.set(stem, q.id);
   }
 
+  // ---- official past questions: verbatim + official key ----
+  errors.push(...validateOfficial(KQ));
+
   for (const c of Object.values(KQ.cases)) {
     if (!c.id || !c.text || !c.text_vi) errors.push(`case ${c.id}: missing id/text/text_vi`);
     else for (const e of checkRuby(c.text)) errors.push(`case ${c.id}: ${e}`);
     if (!KQ.questions.some((q) => q.caseId === c.id)) warnings.push(`case ${c.id}: no question references it`);
   }
   return { errors, warnings };
+}
+
+const plain = (s) => String(s == null ? '' : s).replace(RUBY, '$1');
+
+/** Past questions must match the extracted official text character-for-character (after removing furigana). */
+export function validateOfficial(KQ) {
+  const errors = [];
+  const rawCache = {};
+  const rawCases = {};
+  const raw = (kai) => {
+    if (!(kai in rawCache)) {
+      const f = join(ROOT, 'data', 'kakomon', 'raw', `k${kai}.json`);
+      const fc = join(ROOT, 'data', 'kakomon', 'raw', `k${kai}_cases.json`);
+      rawCache[kai] = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+      rawCases[kai] = existsSync(fc) ? JSON.parse(readFileSync(fc, 'utf8')) : [];
+    }
+    return rawCache[kai];
+  };
+  const exams = KQ.officialExams || [];
+  for (const q of KQ.questions) {
+    if (!q.official) continue;
+    const { kai, no } = q.official;
+    const err = (m) => errors.push(`${q.id}: ${m}`);
+    const list = raw(kai);
+    if (!list) {
+      err(`raw data/kakomon/raw/k${kai}.json missing`);
+      continue;
+    }
+    const r = list.find((x) => x.no === no);
+    if (!r) {
+      err('not found in raw');
+      continue;
+    }
+    if (plain(q.q) !== r.stem) err('stem differs from official text');
+    (r.options || []).forEach((o, i) => {
+      if (plain(q.options[i]) !== o) err(`option${i + 1} differs from official text`);
+    });
+    if ((r.note || '') !== plain(q.qnote || '')) err('qnote differs from official （注） text');
+    if (q.subject !== r.subject) err(`subject ${q.subject} ≠ official ${r.subject}`);
+    if ((q.caseId || null) !== (r.caseId || null)) err(`caseId ${q.caseId} ≠ official ${r.caseId}`);
+    if (!!q.figure !== !!r.figure) err('figure flag differs from raw');
+    const ex = exams.find((e) => e.kai === kai);
+    if (ex) {
+      const key = ex.answers[no - 1];
+      const keys = Array.isArray(key) ? key : [key];
+      const mine = [q.answer + 1].concat((q.acceptAlso || []).map((x) => x + 1)).sort();
+      if (key !== 0 && JSON.stringify(mine) !== JSON.stringify(keys.slice().sort())) err(`answer ${mine} ≠ official ${keys}`);
+    }
+  }
+  for (const c of Object.values(KQ.cases)) {
+    const m = /^k(\d{2})-case-/.exec(c.id);
+    if (!m) continue;
+    raw(Number(m[1]));
+    const rc = (rawCases[Number(m[1])] || []).find((x) => x.id === c.id);
+    if (!rc) errors.push(`case ${c.id}: not in raw cases`);
+    else if (plain(c.text) !== rc.text) errors.push(`case ${c.id}: text differs from official text`);
+  }
+  return errors;
 }
 
 export function answerDistribution(questions) {

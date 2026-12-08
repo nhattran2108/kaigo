@@ -253,6 +253,32 @@
     if (ex.passMark && ex.passMark.points != null) assert($('.badge.good'), 'passes');
   });
 
+  await test('official exam in-app (verbatim questions) → official pass mark', async () => {
+    const kq = window.KQ.questions.filter((q) => q.official);
+    if (!kq.length) return;
+    const kai = Math.max(...kq.map((q) => q.official.kai));
+    const n = kq.filter((q) => q.official.kai === kai).length;
+    await nav('#/official');
+    const btn = $('[data-action="start-official-app"][data-kai="' + kai + '"][data-timed="0"]');
+    assert(btn, 'in-app button for kai ' + kai);
+    await click(btn);
+    assert(location.hash === '#/exam', 'exam route');
+    const e = A.state.exam;
+    assert(e.qids.length === n && e.passPoints != null, 'exam built from official questions');
+    assert(A.QMAP[e.qids[0]].official.no === 1, 'starts at 問1');
+    assert($('.badge.warn'), 'kakomon badge shown');
+    for (let i = 0; i < e.qids.length; i++) {
+      const q = A.QMAP[e.qids[i]];
+      await click('.opt-main[data-i="' + q.answer + '"]');
+      if (i < e.qids.length - 1) await click('[data-action="next"]');
+    }
+    await click('.quiz-nav [data-action="submit-exam"]');
+    await confirmModalOk();
+    assert(location.hash.indexOf('#/result/') === 0, 'result');
+    assert(/Điểm chuẩn chính thức/.test($('.score-hero').textContent), 'official pass mark label');
+    assert($('.badge.good'), 'all correct passes');
+  });
+
   await test('stats page renders chart + heatmap', async () => {
     await nav('#/stats');
     assert($('.chart svg'), 'chart');

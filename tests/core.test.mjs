@@ -193,6 +193,23 @@ test('buildPractice filters', () => {
   assert.deepEqual(C.buildPractice(qs, { order: 'seq' }, p, {}).map((q) => q.id), ['kihon-001', 'kihon-002', 'shakai-001']);
 });
 
+test('isCorrect + acceptAlso; source/kai filters; passPoints override', () => {
+  const k = mkQ('k36-046', 'ninchi', { answer: 3, acceptAlso: [4], official: { kai: 36, no: 46 } });
+  assert.ok(C.isCorrect(k, 3));
+  assert.ok(C.isCorrect(k, 4));
+  assert.ok(!C.isCorrect(k, 0));
+  assert.ok(!C.isCorrect(k, undefined));
+  const own = mkQ('ninchi-001', 'ninchi');
+  const k38 = mkQ('k38-081', 'ninchi', { official: { kai: 38, no: 81 } });
+  const all = [k, own, k38];
+  assert.deepEqual(C.buildPractice(all, { source: 'original', order: 'seq' }).map((q) => q.id), ['ninchi-001']);
+  assert.deepEqual(C.buildPractice(all, { source: 'kakomon', order: 'seq' }).map((q) => q.id), ['k36-046', 'k38-081']);
+  assert.deepEqual(C.buildPractice(all, { kai: 38, order: 'seq' }).map((q) => q.id), ['k38-081']);
+  const g = C.gradeExam([k, own], { 'k36-046': 4, 'ninchi-001': 1 }, KQ.subjects, KQ.groups, 0.6, 1);
+  assert.equal(g.correct, 2);
+  assert.equal(g.passLine, 1);
+});
+
 test('searchQuestions matches JP, VI without diacritics, vocab', () => {
   const qs = [mkQ('kihon-001', 'kihon', { q: '{褥瘡|じょくそう}の{予防|よぼう}', q_vi: 'Phòng ngừa loét do tì đè', vocab: [{ w: '褥瘡', r: 'じょくそう', vi: 'loét' }] }), mkQ('kihon-002', 'kihon')];
   assert.equal(C.searchQuestions(qs, '褥瘡').length, 1);

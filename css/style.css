@@ -384,3 +384,8 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 .ocell.ok { background: var(--good-soft); border-color: var(--good); }
 .ocell.ng { background: var(--bad-soft); border-color: var(--bad); }
 .ocell b { font-variant-numeric: tabular-nums; }
+/* official past questions */
+.qfig { margin: 6px 0 12px; }
+.qfig img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.qfig figcaption { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+.qnote { background: var(--surface-2); border-radius: 8px; padding: 6px 10px; margin: 4px 0 10px; line-height: 1.9; }
